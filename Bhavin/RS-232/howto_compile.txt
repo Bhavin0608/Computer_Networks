@@ -23,4 +23,3 @@ Write #include "rs232.h" in your sourcefiles that needs access to the library.
 
 Add the file rs232.c to your project settings (in order to get it compiled and linked with your program).
 
-
