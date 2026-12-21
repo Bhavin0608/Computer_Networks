@@ -74,6 +74,7 @@ int main()
         if (RS232_SendByte(cport_nr, (unsigned char)ch) == 0)
         {
             sent++;
+            usleep(1000);
         }
         else
         {
