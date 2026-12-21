@@ -1,0 +1,14 @@
+
+Core Building Blocks
+
+• Hardware: Network interface cards (NICs), repeaters, hubs, bridges, switches, routers, modems, access points, and firewalls.
+• Protocols & Addressing: TCP/IP, IEEE 802 standards (Ethernet, Wi-Fi), DNS, DHCP, MAC/IP addresses, and hostnames.
+• Models: The OSI 7-layer model (Physical, Data Link, Network, Transport, Session, Presentation, Application) and the practical TCP/IP suite.
+• Security: Encryption (SSL/TLS, end-to-end encryption), VPNs, access controls, and intrusion/malware defenses.
+
+Common Network Types & Scales
+
+• PAN / HAN: Personal or home setups (phones, wearables, smart-home gear).
+• LAN / WLAN: Local wired or Wi-Fi networks inside a home, campus, or office.
+• MAN / WAN: Metropolitan and wide-area links connecting cities, branches, or countries (with the public Internet as the largest example).
+• Overlay & Specialized: Intranets, extranets, VPNs, storage area networks (SANs), and darknets.
