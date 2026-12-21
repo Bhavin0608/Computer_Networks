@@ -5,35 +5,58 @@
 
 int main()
 {
-  int cport_nr = 0,        /* /dev/ttyS0 (adjust index if using ttyUSB0, etc.) */
-      bdrate = 9600;       /* 9600 baud */
-  char mode[] = {'8', 'N', '1', 0};
-  int ch;
+    int cport_nr = 0;
+    int bdrate = 9600;
+    char mode[] = {'8', 'N', '1', 0};
 
-  if(RS232_OpenComport(cport_nr, bdrate, mode)) {
-    printf("Can not open comport\n");
-    return(0);
-  }
+    int ch;
+    FILE *fp;
 
-  printf("Type characters and press Enter to send (Ctrl+C to exit):\n");
+    // Open the file in binary read mode
+    fp = fopen("to_bhavin.txt", "rb");
 
-  while(1) {
-    ch = getchar();  /* Waits for user input from keyboard */
-    
-    if (ch == EOF) {
-      break;
+    if (fp == NULL)
+    {
+        printf("Cannot open file\n");
+        return 1;
     }
 
-    /* Send the single character over serial */
-    if(RS232_SendByte(cport_nr, (unsigned char)ch) == 0) {
-      if(ch != '\n') {
-        printf("Sent: '%c'\n", ch);
-      }
-    } else {
-      printf("Error sending byte\n");
+    // Open the serial port
+    if (RS232_OpenComport(cport_nr, bdrate, mode))
+    {
+        printf("Cannot open comport\n");
+        fclose(fp);
+        return 1;
     }
-  }
 
-  RS232_CloseComport(cport_nr);
-  return(0);
+    printf("Sending file...\n");
+
+    // Read and transmit one byte at a time until EOF
+    while ((ch = fgetc(fp)) != EOF)
+    {
+        if (RS232_SendByte(cport_nr, (unsigned char)ch) != 0)
+        {
+            printf("Error sending byte\n");
+            fclose(fp);
+            RS232_CloseComport(cport_nr);
+            return 1;
+        }
+    }
+
+    // Check whether the loop ended due to a file reading error
+    if (ferror(fp))
+    {
+        printf("Error reading file\n");
+        fclose(fp);
+        RS232_CloseComport(cport_nr);
+        return 1;
+    }
+
+    // Close the file and serial port
+    fclose(fp);
+    RS232_CloseComport(cport_nr);
+
+    printf("File transmission completed\n");
+
+    return 0;
 }
