@@ -2,35 +2,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
-#include <errno.h>
 #include "rs232.h"
-
-// Send all requested bytes, handling partial writes
-int send_all(int port, unsigned char *buf, int size)
-{
-    int sent = 0;
-
-    while (sent < size)
-    {
-        int n = RS232_SendBuf(port, buf + sent, size - sent);
-
-        if (n > 0)
-        {
-            sent += n;
-        }
-        else if (n == 0 || errno == EAGAIN ||
-                 errno == EWOULDBLOCK || errno == EINTR)
-        {
-            usleep(10000);
-        }
-        else
-        {
-            return 1;
-        }
-    }
-
-    return 0;
-}
 
 int main()
 {
@@ -47,21 +19,16 @@ int main()
     long filesize;
     long sent = 0;
 
-    // Get filename from user
-    printf("Enter filename with extension: ");
-    if (fgets(filename, sizeof(filename), stdin) == NULL)
-        return 1;
-
+    // Get filename and author
+    printf("Enter filename: ");
+    fgets(filename, sizeof(filename), stdin);
     filename[strcspn(filename, "\n")] = '\0';
 
-    // Get author name from user
-    printf("Enter author name: ");
-    if (fgets(author, sizeof(author), stdin) == NULL)
-        return 1;
-
+    printf("Enter author: ");
+    fgets(author, sizeof(author), stdin);
     author[strcspn(author, "\n")] = '\0';
 
-    // Open file in binary read mode
+    // Open file
     fp = fopen(filename, "rb");
 
     if (fp == NULL)
@@ -71,14 +38,8 @@ int main()
     }
 
     // Calculate file size
-    if (fseek(fp, 0, SEEK_END) != 0 ||
-        (filesize = ftell(fp)) < 0)
-    {
-        printf("Cannot determine file size\n");
-        fclose(fp);
-        return 1;
-    }
-
+    fseek(fp, 0, SEEK_END);
+    filesize = ftell(fp);
     rewind(fp);
 
     // Open serial port
@@ -93,49 +54,47 @@ int main()
     snprintf(metadata, sizeof(metadata),
              "%s\n%s\n%ld\n", filename, author, filesize);
 
-    // Send metadata first
-    if (send_all(cport_nr, (unsigned char *)metadata,
-                 strlen(metadata)) != 0)
+    // Send metadata directly without retries
+    int metadata_size = strlen(metadata);
+
+    if (RS232_SendBuf(cport_nr, (unsigned char *)metadata,
+                      metadata_size) != metadata_size)
     {
-        printf("Error sending metadata\n");
+        printf("Metadata transmission failed\n");
         fclose(fp);
         RS232_CloseComport(cport_nr);
         return 1;
     }
 
-    printf("\nMetadata sent successfully\n");
-    printf("Filename : %s\n", filename);
-    printf("Author   : %s\n", author);
-    printf("File size: %ld bytes\n", filesize);
+    printf("Sending file...\n");
 
-    printf("\nSending file...\n");
-
-    // Send actual file content byte by byte
-    while (sent < filesize && (ch = fgetc(fp)) != EOF)
+    // Normal byte-by-byte transmission
+    while ((ch = fgetc(fp)) != EOF)
     {
-        unsigned char byte = (unsigned char)ch;
-
-        if (send_all(cport_nr, &byte, 1) != 0)
+        if (RS232_SendByte(cport_nr, (unsigned char)ch) == 0)
         {
-            printf("Error sending file\n");
-            fclose(fp);
-            RS232_CloseComport(cport_nr);
-            return 1;
+            sent++;
         }
-
-        sent++;
+        else
+        {
+            printf("Transmission failed at byte %ld\n", sent + 1);
+            break;
+        }
     }
 
     fclose(fp);
     RS232_CloseComport(cport_nr);
 
-    if (sent != filesize)
-    {
-        printf("Incomplete file transmission\n");
-        return 1;
-    }
+    printf("\n----- Transmission Report -----\n");
+    printf("Original file size : %ld bytes\n", filesize);
+    printf("Bytes accepted     : %ld bytes\n", sent);
+    printf("Bytes remaining    : %ld bytes\n", filesize - sent);
 
-    printf("File transmission completed!\n");
+    if (filesize > 0)
+    {
+        printf("Progress           : %.2f%%\n",
+               (sent * 100.0) / filesize);
+    }
 
     return 0;
 }

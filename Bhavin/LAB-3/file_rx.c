@@ -2,50 +2,34 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
-#include <errno.h>
 #include "rs232.h"
 
-// Wait until some bytes are received
-int receive_bytes(int port, unsigned char *buf, int size)
-{
-    while (1)
-    {
-        int n = RS232_PollComport(port, buf, size);
-
-        if (n > 0)
-            return n;
-
-        if (n < 0 && errno != EAGAIN &&
-            errno != EWOULDBLOCK && errno != EINTR)
-            return -1;
-
-        // usleep(10000);
-    }
-}
-
-// Receive one metadata field until newline
+// Read one metadata field until newline
 int receive_line(int port, char *str, int size)
 {
-    int i = 0;
     unsigned char ch;
+    int i = 0;
 
-    while (1)
+    while (i < size - 1)
     {
-        if (receive_bytes(port, &ch, 1) < 0)
-            return 1;
-
-        if (ch == '\n')
+        if (RS232_PollComport(port, &ch, 1) > 0)
         {
-            str[i] = '\0';
-            return 0;
+            if (ch == '\n')
+            {
+                str[i] = '\0';
+                return 0;
+            }
+
+            str[i++] = ch;
         }
-
-        // Prevent buffer overflow
-        if (i >= size - 1)
-            return 1;
-
-        str[i++] = ch;
+        else
+        {
+            usleep(10000);
+        }
     }
+
+    str[i] = '\0';
+    return 1;
 }
 
 int main()
@@ -63,10 +47,10 @@ int main()
 
     long filesize;
     long received = 0;
-    char *end;
 
-    FILE *fp;
     int n;
+    int idle_counter = 0;
+    FILE *fp;
 
     // Open serial port
     if (RS232_OpenComport(cport_nr, bdrate, mode))
@@ -77,47 +61,27 @@ int main()
 
     printf("Waiting for incoming file...\n");
 
-    // Receive metadata fields
+    // Receive metadata
     if (receive_line(cport_nr, filename, sizeof(filename)) ||
         receive_line(cport_nr, author, sizeof(author)) ||
         receive_line(cport_nr, size_str, sizeof(size_str)))
     {
-        printf("Error receiving metadata\n");
+        printf("Invalid metadata\n");
         RS232_CloseComport(cport_nr);
         return 1;
     }
 
-    // Convert file size from string to long integer
-    errno = 0;
-    filesize = strtol(size_str, &end, 10);
-
-    if (errno != 0 || end == size_str ||
-        *end != '\0' || filesize < 0)
-    {
-        printf("Invalid file size\n");
-        RS232_CloseComport(cport_nr);
-        return 1;
-    }
-
-    // Accept simple filenames, not directory paths
-    if (filename[0] == '\0' ||
-        strchr(filename, '/') || strchr(filename, '\\'))
-    {
-        printf("Invalid filename\n");
-        RS232_CloseComport(cport_nr);
-        return 1;
-    }
+    filesize = atol(size_str);
 
     printf("\n----- File Metadata -----\n");
     printf("Filename : %s\n", filename);
     printf("Author   : %s\n", author);
     printf("File size: %ld bytes\n", filesize);
 
-    // Create destination filename
+    // Create destination file
     snprintf(output_filename, sizeof(output_filename),
              "received_%s", filename);
 
-    // Open destination file
     fp = fopen(output_filename, "wb");
 
     if (fp == NULL)
@@ -129,41 +93,60 @@ int main()
 
     printf("\nReceiving file...\n");
 
-    // Receive exactly the specified number of bytes
     while (received < filesize)
     {
         long remaining = filesize - received;
 
-        int read_size = remaining < (long)sizeof(buf)
-                        ? (int)remaining
-                        : sizeof(buf);
+        int read_size = remaining < 4096 ? remaining : 4096;
 
-        n = receive_bytes(cport_nr, buf, read_size);
+        n = RS232_PollComport(cport_nr, buf, read_size);
 
-        if (n < 0 || fwrite(buf, 1, n, fp) != (size_t)n)
+        if (n > 0)
         {
-            printf("Error receiving file\n");
-            fclose(fp);
-            RS232_CloseComport(cport_nr);
-            return 1;
+            int written = fwrite(buf, 1, n, fp);
+
+            received += written;
+            idle_counter = 0;
+
+            if (written != n)
+            {
+                printf("File writing error\n");
+                break;
+            }
+        }
+        else
+        {
+            idle_counter++;
+
+            // Stop after approximately 2 seconds of silence
+            if (idle_counter >= 200)
+            {
+                printf("Transfer timeout!\n");
+                break;
+            }
         }
 
-        received += n;
+        usleep(10000);
     }
 
-    if (fclose(fp) == EOF)
-    {
-        printf("Error saving file\n");
-        RS232_CloseComport(cport_nr);
-        return 1;
-    }
-
+    fclose(fp);
     RS232_CloseComport(cport_nr);
 
-    printf("\nTransfer completed successfully!\n");
-    printf("File saved as : %s\n", output_filename);
-    printf("Received from : %s\n", author);
-    printf("Bytes received: %ld\n", received);
+    printf("\n----- Reception Report -----\n");
+    printf("Expected bytes : %ld\n", filesize);
+    printf("Received bytes : %ld\n", received);
+    printf("Missing bytes  : %ld\n", filesize - received);
+
+    if (filesize > 0)
+    {
+        printf("Reception      : %.2f%%\n",
+               (received * 100.0) / filesize);
+    }
+
+    if (received == filesize)
+        printf("Expected byte count received!\n");
+    else
+        printf("Incomplete file transfer!\n");
 
     return 0;
 }
